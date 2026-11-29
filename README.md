@@ -151,7 +151,6 @@ router-backend/tests/fireless_war/        測試(Google 一律以假物件取代
 
 - `oniwara_out`/`mike_out`/`kouno_single` 三個轉換開關、以及「城市經濟崩壞」這個最嚴重等級的警示,只用合成資料驗證過邏輯,還沒在真實遊戲中觸發過。
 - `最終結算`(FinalDayResult)這個回合是否要有特殊畫面表現,尚未決定。
-- 主持人的 `GET /round?spreadsheet_id=` 不會檢查這個 ID 是不是場次檔案,帶入任何 Service Account 讀得到的試算表 ID 都會嘗試讀取。只有白名單裡的主持人能呼叫;demo 沒有這個問題。
 - 剛建立完場次就馬上按讀取,可能還是查不到、再次跳出新建對話框:查詢靠 Drive 的檔名搜尋,新檔案要過幾秒才搜得到。等幾秒重試即可。
 - 重新整理後能不能自動恢復登入,由 Google 決定;被拒絕時要再按一次登入。
 
@@ -369,7 +368,6 @@ router-backend/tests/fireless_war/        tests (Google is always replaced by fa
 
 - The three switches `oniwara_out`/`mike_out`/`kouno_single` and the most severe "city economy collapse" warning have only been checked against synthetic data; none has been triggered in a real game yet.
 - Whether the `Final Settlement` (FinalDayResult) round should have a special presentation is undecided.
-- A GM's `GET /round?spreadsheet_id=` does not check that the ID is a session file; any spreadsheet ID the Service Account can read will be tried. Only whitelisted GMs can call it; the demo does not have this problem.
 - Pressing load right after creating a session may still find nothing and show the create dialog again: lookup relies on Drive's file-name search, and a new file takes a few seconds to appear there. Wait a few seconds and retry.
 - Whether sign-in is restored automatically after a refresh is up to Google; when it declines, the user has to press sign-in again.
 
