@@ -190,7 +190,6 @@ router-backend/tests/fireless_war/        測試(Google 一律以假物件取代
 | `FIRELESS_WAR__APPS_SCRIPT_URL` | 是 | 第 3 步的 `/exec` 網址 |
 | `FIRELESS_WAR__APPS_SCRIPT_SECRET` | 是 | 跟指令碼屬性的 `SECRET` 完全相同 |
 | `FIRELESS_WAR__ALLOWED_ORIGINS` | 是 | 前端的來源,跟第 1 步填的一樣(逗號分隔,不含路徑) |
-| `FIRELESS_WAR__SPREADSHEET_ID` | 否 | 主持人的 `/round` 沒帶 `spreadsheet_id` 時的備用 |
 
 必填的少了任何一個,本專案的每個請求都回 `503`;共用服務裡的其他專案不受影響。
 
@@ -407,7 +406,6 @@ For deploying the service itself to Render, see the [`router-backend` README](ht
 | `FIRELESS_WAR__APPS_SCRIPT_URL` | Yes | The `/exec` URL from step 3 |
 | `FIRELESS_WAR__APPS_SCRIPT_SECRET` | Yes | Exactly the same as the `SECRET` script property |
 | `FIRELESS_WAR__ALLOWED_ORIGINS` | Yes | The frontend's origin, the same as entered in step 1 (comma-separated, no path) |
-| `FIRELESS_WAR__SPREADSHEET_ID` | No | Fallback when a GM's `/round` is called without `spreadsheet_id` |
 
 If any required one is missing, every request to this project gets `503`; the other projects in the shared service are unaffected.
 
