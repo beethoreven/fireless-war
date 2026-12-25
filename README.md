@@ -10,7 +10,7 @@
 |---|---|---|
 | 後端 API | [`router-backend`](https://github.com/beethoreven/router-backend) 的 `apps/fireless_war/`(好幾個專案共用的後端) | Render(`https://router-backend-3hl2.onrender.com/fireless-war`) |
 | 前端網站 | [`fireless-war-web`](https://github.com/fireless-war/fireless-war-web) | GitHub Pages(從 repo 根目錄) |
-| 建檔腳本 | 本 repo 的 [`apps_script/Code.gs`](apps_script/Code.gs) | Google Apps Script(貼進編輯器後部署成 Web App) |
+| 建檔腳本 | 本 repo 的 [`apps_script/session_files.gs`](apps_script/session_files.gs) | Google Apps Script(貼進編輯器後部署成 Web App;正式版與 demo 各一份) |
 
 ### 使用方式
 
@@ -48,7 +48,7 @@ git commit -m "Update fireless-war-web submodule pointer"
 
 ```
 fireless-war/              ← 本 repo,本身不部署
-├── apps_script/Code.gs    ← 建立場次檔案的 Google Apps Script
+├── apps_script/           ← Google Apps Script:建立場次檔案、試算表裡的附註
 ├── fireless-war-web/      ← 前端,部署到 GitHub Pages(純靜態 HTML/CSS/JS)
 └── router-backend/        ← 好幾個專案共用的後端,部署到 Render;
                              本專案在 apps/fireless_war/,掛在 /fireless-war
@@ -64,28 +64,32 @@ Flask,跑在 router-backend 這個共用服務裡:整個服務是一支 gunicorn
 
 **一個請求只打一次 Sheets API。** Google Sheets API 的配額是每個 Service Account 每分鐘 60 次讀取,而且所有場次共用同一個 Service Account。所以一個回合需要的所有儲存格,合併成單次 `values_batch_get` 讀回來。
 
-**限流是全站共用的計數,不分 IP、不分主持人。** 要保護的是共用的東西:Service Account 的配額、擁有者帳號的 Apps Script 與 Drive、共用服務的 16 條 thread。
+**限流是全站共用的計數,不分 IP、不分主持人。** 要保護的是共用的東西:Service Account 的配額、執行 Apps Script 的 Google 帳號、共用服務的 16 條 thread。
 
 | 端點 | 限制 |
 |---|---|
 | `GET /round` | 全站每分鐘 30 次 |
 | `GET /record` | 全站每分鐘 10 次 |
 | `POST /record` | 全站每分鐘 3 次、每小時 20 次 |
-| `GET /auth/status` | 每個登入憑證每分鐘 10 次 |
-| `GET`、`POST /demo-record` | 全站各每小時 10 次 |
-| `GET /demo-round` | 全站每分鐘 10 次 |
+| `GET /auth/status` | 每個帳號每分鐘 10 次 |
+| `GET /demo-record` | 全站每小時 30 次,每個帳號 10 次 |
+| `POST /demo-record` | 全站每小時 10 次,每個帳號 3 次 |
+| `GET /demo-round` | 全站每分鐘 10 次,每個帳號 6 次 |
 
-- 只有通過驗證的請求才扣額度(401 與 503 不算)。限流的檢查發生在身分驗證之前,如果未登入的請求也算,任何陌生人都能把額度用完,讓主持人被擋在門外。
-- `/auth/status` 刻意改成每個登入憑證各自計數:demo 對所有 Google 帳號開放,任何人都拿得到有效憑證,全站共用的話同樣能把主持人鎖住。
+- 先驗證身分,再扣額度,然後才開始做事。沒登入的請求走不到扣額度這一步,用不掉主持人的額度;額度在動作開始前就扣好,同時送來的請求不會一起通過。
+- 時間是滑動的:任何連續一分鐘、一小時內都不會超過上限,不能在重置的前後各用一次。
+- `/auth/status` 與 demo 對所有 Google 帳號開放,所以另外限制每個帳號。只有全站共用的上限的話,一個帳號就能讓其他人都用不了。
+- 同時在等 Google 回應的請求最多 6 個,其中 demo 最多 2 個,超過的立刻回 `429`。服務是好幾個專案共用的,不能讓 16 條 thread 都卡在這裡。
 - 計數存在行程記憶體裡(服務只有 1 個 worker,不會各算各的),服務重啟或休眠後醒來會歸零。這是刻意接受的:限流擋的是短時間內灌爆共用額度,不是硬性的累計上限。
 
 **對外呼叫一律有逾時。** Google API 15 秒、Service Account 憑證更新 10 秒、Apps Script 30 秒。服務是好幾個專案共用的,一個卡住的外部呼叫不能一直佔著 thread。
 
 #### 建立場次檔案:為什麼交給 Apps Script
 
-Service Account 沒有自己的 Drive 儲存額度,不能擁有新建立的檔案,所以後端沒辦法自己複製 Template。做法是一支部署成 Web App 的 Google Apps Script([`apps_script/Code.gs`](apps_script/Code.gs)):它以擁有者的 Google 帳號執行,用 Drive 原生的複製動作建立新檔案(公式、格式完整保留),再把建立者加成編輯者。
+Service Account 沒有自己的 Drive 儲存額度,不能擁有新建立的檔案,所以後端沒辦法自己複製 Template。做法是一支部署成 Web App 的 Google Apps Script([`apps_script/session_files.gs`](apps_script/session_files.gs)):它以擁有者的 Google 帳號執行,用 Drive 原生的複製動作建立新檔案(公式、格式完整保留),再把建立者加成編輯者。
 
-- Web App 必須設成「知道連結的任何人」才能讓後端呼叫,所以用一組共用密語自己驗證,沒帶對就拒絕。
+- 它是獨立的專案,不綁在試算表上。綁定的腳本會跟著試算表一起被複製,場次檔的編輯者就看得到裡面的程式碼;綁在範本上的只有儲存格附註的功能([`template_notes.gs`](apps_script/template_notes.gs))。
+- Web App 必須設成「所有人」都能存取才能讓後端呼叫,所以用一組共用密語自己驗證,沒帶對就拒絕。
 - 密語和檔案、資料夾 ID 不寫在程式碼裡,存在 Apps Script 專案的「指令碼屬性」;沒設定時腳本直接報錯,不會放行。
 - Service Account 只需要場次資料夾的「檢視者」權限。金鑰外洩時,最壞是資料夾裡的試算表被讀走,不會被修改或刪除。
 
@@ -95,7 +99,7 @@ Service Account 沒有自己的 Drive 儲存額度,不能擁有新建立的檔�
 
 **刻意不做自己的登入 session,也不在瀏覽器保存憑證。** 每個請求都重新驗證 Google 的 ID Token;重新整理後靠 GIS 的靜默登入恢復(初始化時開啟 `auto_select`,再呼叫 `prompt()`)。代價是瀏覽器裡同時登入多個 Google 帳號時,要手動選一次帳號。換來的是:主持人被移出白名單後,下一個請求就失效,不會有舊分頁拿著還沒過期的憑證繼續用。
 
-**主持人白名單放在環境變數。** 這份清單是真實的個人資料,不進版本控制。沒設定時視為空清單,也就是沒有人被授權——設定壞掉時關閉存取,而不是開放給所有人。
+**主持人白名單放在環境變數。** 這份清單是真實的個人資料,不進版本控制。沒設定時視為空清單,也就是沒有人被授權——設定壞掉時關閉存取,而不是開放給所有人。白名單只管網站;主持人在 Drive 上仍是自己建立過的場次檔的編輯者,移除主持人時要另外執行 `session_files.gs` 裡的 `revokeEditor` 收回。
 
 **「憑證無效」和「暫時驗證不了」是兩種回應。** 憑證無效或過期回 `401`,連不上 Google 之類的暫時性故障回 `503`。前端只有收到 `401` 才登出;遇到網路失敗或 `503` 會保留憑證、鎖住讀取按鈕,並自動重試(間隔從 5 秒逐步拉長到 60 秒)。如果暫時性故障也登出,使用者在第二頁之後看不到登入列,就沒有入口可以回來。
 
@@ -123,22 +127,27 @@ Vanilla JavaScript,`Chart.js` + `chartjs-plugin-datalabels` 畫長條圖,主字�
 
 **英文 Demo(`/demo/`)。** 公開展示用的英文版,流程與正式版相同,差別只有:任何 Google 帳號登入即可使用(不檢查白名單)、複製的是 `FirelessWar_Demo` 而不是正式 Template、角色換成通用名稱。因為對所有人開放:
 
-- 限流比主持人嚴(見上表)。
+- demo 的檔案放在另一個 Google 帳號,有自己的資料夾與 Apps Script。訪客是自己那份副本的編輯者,改得了內容也改得了檔名,而副本的擁有者與占用的空間都算在執行 Apps Script 的帳號上,所以跟正式場次完全分開。demo 的資料夾、網址或密語沒設定,或跟正式版填成一樣時,demo 會關閉,正式版不受影響。
+- 每個人只查得到自己的副本。建立時後端在檔案的說明欄寫入用密語算出來的記號,查詢時比對;不同的人選同一個日期時間,各有各的場次檔。
+- 限流比主持人嚴,而且每個帳號另有上限(見上表)。
 - `/demo-round` 只讀 demo 場次檔(檔名是 `FirelessWar_Demo_` 加日期時間),其他試算表一律拒絕,也不會退回正式設定的試算表——否則任何 Google 帳號都能透過 demo 讀到 Service Account 讀得到的其他試算表。
-- demo 訪客會被加成自己那份副本的編輯者,而且不會自動移除。這是刻意保留的:擁有者想看到有誰試用過。Code.gs 裡有清除舊 demo 副本的函式,加上時間觸發器就會定期清掉。
+- 訪客的編輯權不會自動移除,這是刻意保留的:擁有者想看到有誰試用過(檔案的說明欄寫著是替誰建的)。`session_files.gs` 裡有清除舊 demo 副本的函式,加上時間觸發器就會定期清掉。
 
 #### 檔案結構
 
 ```
-apps_script/Code.gs        建立場次檔案的 Apps Script(部署步驟寫在檔案開頭)
+apps_script/
+  ├── session_files.gs    建立場次檔案的 Apps Script,獨立的專案(部署步驟寫在檔案開頭)
+  └── template_notes.gs   綁在範本試算表上的儲存格附註
 
 fireless-war-web/
   ├── index.html、script.js、style.css    正式版
   └── demo/                               英文 demo(同樣三個檔案)
 
 router-backend/apps/fireless_war/
-  ├── app.py              建立 Flask app、CORS、限流
-  ├── routes.py           所有路由與限流設定
+  ├── app.py              建立 Flask app、CORS、檢查設定
+  ├── routes.py           所有路由與各自的上限
+  ├── rate_limits.py      限流與同時處理數的計數
   ├── auth.py             ID Token 驗證與白名單
   ├── config.py           讀取 FIRELESS_WAR__ 設定、常數
   ├── google_access.py    Sheet / Drive / Apps Script 存取層
@@ -167,14 +176,17 @@ router-backend/tests/fireless_war/        測試(Google 一律以假物件取代
 
 #### 2. Google Drive:資料夾與範本
 
-1. 建一個資料夾,把正式版的 Template 試算表與 demo 用的 `FirelessWar_Demo` 試算表放進去。
+正式版與 demo 用兩個不同的 Google 帳號,這一步與下一步在兩個帳號各做一次。
+
+1. 建一個資料夾,把範本試算表放進去:正式版的帳號放 Template,demo 的帳號放 `FirelessWar_Demo`。
 2. 把**這個資料夾**分享給第 1 步的服務帳戶 email,角色選「檢視者」。不需要更高的權限,也不用分享其他東西給它。
-3. 記下三個 ID(網址裡 `/folders/` 或 `/d/` 後面那一段):資料夾、Template、`FirelessWar_Demo`。
+3. 打開範本試算表 →「擴充功能」→「Apps Script」,把 [`apps_script/template_notes.gs`](apps_script/template_notes.gs) 整份貼進去存檔。這裡只放附註功能,不要放下一步的建檔腳本。
+4. 記下兩個 ID(網址裡 `/folders/` 或 `/d/` 後面那一段):資料夾、範本試算表。
 
 #### 3. Apps Script:建檔腳本
 
-1. 打開 Template 試算表 →「擴充功能」→「Apps Script」,把 [`apps_script/Code.gs`](apps_script/Code.gs) 整份貼進去。
-2. 照檔案開頭的部署步驟做:先在「指令碼屬性」設好 `SECRET`(自己用密碼產生器產生一串長的隨機字串)、`FOLDER_ID`、`TEMPLATE_ID`、`DEMO_TEMPLATE_ID`,再部署成網頁應用程式。
+1. 到 [Apps Script](https://script.google.com/home/projects/create) 建立一個獨立的專案(不要從試算表的「擴充功能」開),把 [`apps_script/session_files.gs`](apps_script/session_files.gs) 整份貼進去。
+2. 照檔案開頭的部署步驟做:先在「指令碼屬性」設好 `SECRET`(自己用密碼產生器產生一串長的隨機字串,兩個帳號各用一個)、`FOLDER_ID`、`TEMPLATE_ID`、`FILENAME_PREFIX`(正式版填 `FirelessWar_`,demo 填 `FirelessWar_Demo_`),再部署成網頁應用程式。
 3. 記下部署後拿到的網址(結尾是 `/exec`)。
 
 #### 4. 後端:router-backend 上的環境變數
@@ -186,12 +198,15 @@ router-backend/tests/fireless_war/        測試(Google 一律以假物件取代
 | `FIRELESS_WAR__GOOGLE_CLIENT_ID` | 是 | 第 1 步的 OAuth Client ID,必須跟前端用的相同 |
 | `FIRELESS_WAR__PERMITTED_USERS` | 是 | 主持人白名單:Google 帳號的 email,逗號分隔 |
 | `FIRELESS_WAR__SERVICE_ACCOUNT_JSON` | 是 | 第 1 步金鑰檔的完整 JSON 內容 |
-| `FIRELESS_WAR__DRIVE_FOLDER_ID` | 是 | 第 2 步的資料夾 ID |
-| `FIRELESS_WAR__APPS_SCRIPT_URL` | 是 | 第 3 步的 `/exec` 網址 |
-| `FIRELESS_WAR__APPS_SCRIPT_SECRET` | 是 | 跟指令碼屬性的 `SECRET` 完全相同 |
+| `FIRELESS_WAR__DRIVE_FOLDER_ID` | 是 | 正式版帳號在第 2 步的資料夾 ID |
+| `FIRELESS_WAR__APPS_SCRIPT_URL` | 是 | 正式版帳號在第 3 步的 `/exec` 網址 |
+| `FIRELESS_WAR__APPS_SCRIPT_SECRET` | 是 | 跟正式版帳號的指令碼屬性 `SECRET` 完全相同 |
 | `FIRELESS_WAR__ALLOWED_ORIGINS` | 是 | 前端的來源,跟第 1 步填的一樣(逗號分隔,不含路徑) |
+| `FIRELESS_WAR__DEMO_DRIVE_FOLDER_ID` | demo 用 | demo 帳號在第 2 步的資料夾 ID |
+| `FIRELESS_WAR__DEMO_APPS_SCRIPT_URL` | demo 用 | demo 帳號在第 3 步的 `/exec` 網址 |
+| `FIRELESS_WAR__DEMO_APPS_SCRIPT_SECRET` | demo 用 | 跟 demo 帳號的指令碼屬性 `SECRET` 完全相同 |
 
-必填的少了任何一個,本專案的每個請求都回 `503`;共用服務裡的其他專案不受影響。
+必填的少了任何一個,本專案的每個請求都回 `503`;共用服務裡的其他專案不受影響。demo 用的三個少了,或跟正式版填成一樣,只有 demo 會關閉。
 
 #### 5. 前端:填入後端網址與 Client ID
 
@@ -226,7 +241,7 @@ The project-overview repo for *Dreaming of a damp squib 2 - Fireless War*, wirin
 |---|---|---|
 | Backend API | `apps/fireless_war/` in [`router-backend`](https://github.com/beethoreven/router-backend) (a backend shared by several projects) | Render (`https://router-backend-3hl2.onrender.com/fireless-war`) |
 | Frontend site | [`fireless-war-web`](https://github.com/fireless-war/fireless-war-web) | GitHub Pages (from the repo root) |
-| File-creation script | [`apps_script/Code.gs`](apps_script/Code.gs) in this repo | Google Apps Script (pasted into the editor, deployed as a Web App) |
+| File-creation script | [`apps_script/session_files.gs`](apps_script/session_files.gs) in this repo | Google Apps Script (pasted into the editor, deployed as a Web App; one each for production and the demo) |
 
 ### Usage
 
@@ -264,7 +279,7 @@ That final `git add` + `commit` cannot be skipped — without it, the submodule'
 
 ```
 fireless-war/              ← this repo, not deployed itself
-├── apps_script/Code.gs    ← the Google Apps Script that creates session files
+├── apps_script/           ← Google Apps Script: creates session files; cell notes in the spreadsheets
 ├── fireless-war-web/      ← frontend, deployed to GitHub Pages (static HTML/CSS/JS)
 └── router-backend/        ← backend shared by several projects, deployed to Render;
                              this project is apps/fireless_war/, mounted at /fireless-war
@@ -280,28 +295,32 @@ Flask, running inside the shared router-backend service: the whole service is on
 
 **One request makes one Sheets API call.** Google's Sheets API quota is 60 reads per minute per Service Account, and every session shares the same Service Account. So all the cells a round needs are read back in a single `values_batch_get` call.
 
-**Rate limits are site-wide counters, not per IP and not per GM.** What they protect is shared: the Service Account's quota, the owner account's Apps Script and Drive, and the shared service's 16 threads.
+**Rate limits are site-wide counters, not per IP and not per GM.** What they protect is shared: the Service Account's quota, the Google accounts the Apps Scripts run as, and the shared service's 16 threads.
 
 | Endpoint | Limit |
 |---|---|
 | `GET /round` | 30 per minute site-wide |
 | `GET /record` | 10 per minute site-wide |
 | `POST /record` | 3 per minute and 20 per hour site-wide |
-| `GET /auth/status` | 10 per minute per sign-in credential |
-| `GET`, `POST /demo-record` | 10 per hour each, site-wide |
-| `GET /demo-round` | 10 per minute site-wide |
+| `GET /auth/status` | 10 per minute per account |
+| `GET /demo-record` | 30 per hour site-wide, 10 per account |
+| `POST /demo-record` | 10 per hour site-wide, 3 per account |
+| `GET /demo-round` | 10 per minute site-wide, 6 per account |
 
-- Only requests that pass authentication are counted (401s and 503s are not). The limiter's check runs before authentication, so if unsigned requests counted too, any stranger could use up the budget and lock the GMs out.
-- `/auth/status` is deliberately counted per sign-in credential instead: the demo is open to every Google account, so anyone can get a valid credential, and a site-wide counter would let them lock the GMs out the same way.
+- A request is authenticated first, then counted, and only then does any work. Unsigned requests never reach the count, so they cannot use up the GMs' budget; and because the count is taken before the work starts, requests sent at the same moment cannot all slip through.
+- Windows slide: the limit holds over any consecutive minute or hour, so it cannot be used once just before a reset and again just after.
+- `/auth/status` and the demo are open to every Google account, so they are also limited per account. With only a site-wide limit, one account could lock everyone else out.
+- At most 6 requests wait on Google at the same time, at most 2 of them the demo's; any more get a `429` right away. The service is shared by several projects, so its 16 threads must not all be stuck here.
 - Counters live in process memory (the service runs a single worker, so they are never split) and reset when the service restarts or wakes from sleep. This is accepted on purpose: the limits stop a burst from exhausting the shared quota; they are not a hard cumulative cap.
 
 **Every outside call has a timeout.** Google APIs 15 s, Service Account token refresh 10 s, Apps Script 30 s. The service is shared by several projects, so a stuck outside call must not hold a thread indefinitely.
 
 #### Creating Session Files: Why It Is Left to Apps Script
 
-A Service Account has no Drive storage quota of its own and cannot own newly created files, so the backend cannot copy the Template itself. Instead there is a Google Apps Script deployed as a Web App ([`apps_script/Code.gs`](apps_script/Code.gs)): it runs as the owner's Google account, creates the new file with Drive's native copy (formulas and formatting fully preserved), then adds the creator as an editor.
+A Service Account has no Drive storage quota of its own and cannot own newly created files, so the backend cannot copy the Template itself. Instead there is a Google Apps Script deployed as a Web App ([`apps_script/session_files.gs`](apps_script/session_files.gs)): it runs as the owner's Google account, creates the new file with Drive's native copy (formulas and formatting fully preserved), then adds the creator as an editor.
 
-- The Web App has to be set to "anyone with the link" for the backend to call it, so it checks a shared secret itself and refuses requests without the right one.
+- It is a standalone project, not bound to a spreadsheet. A bound script is copied along with its spreadsheet, and a session file's editors can read its code; the only thing bound to the templates is the cell-note feature ([`template_notes.gs`](apps_script/template_notes.gs)).
+- The Web App has to be open to "Anyone" for the backend to call it, so it checks a shared secret itself and refuses requests without the right one.
 - The secret and the file and folder IDs are not in the code; they live in the Apps Script project's Script Properties. When one is missing the script fails outright instead of letting the request through.
 - The Service Account only needs "Viewer" access to the session folder. If its key leaks, the worst case is that the spreadsheets in that folder are read; they cannot be modified or deleted.
 
@@ -311,7 +330,7 @@ A Service Account has no Drive storage quota of its own and cannot own newly cre
 
 **Deliberately no session of its own, and no credential kept in the browser.** Every request re-verifies Google's ID Token; after a refresh the page relies on GIS's silent sign-in to restore it (`auto_select` is enabled at initialization, then `prompt()` is called). The cost: with several Google accounts signed in to the browser, the user has to pick one by hand. The gain: once a GM is removed from the whitelist, their next request fails — no old tab keeps working on a credential that has not expired yet.
 
-**The GM whitelist lives in an environment variable.** The list is real personal data and stays out of version control. When unset it is an empty list, so nobody is authorized — a broken configuration closes access instead of opening it to everyone.
+**The GM whitelist lives in an environment variable.** The list is real personal data and stays out of version control. When unset it is an empty list, so nobody is authorized — a broken configuration closes access instead of opening it to everyone. The whitelist only covers the website: in Drive a GM is still an editor of every session file they created, so removing a GM also means running `revokeEditor` in `session_files.gs`.
 
 **"Invalid credential" and "cannot verify right now" are two different answers.** An invalid or expired credential gets `401`; a temporary failure such as not reaching Google gets `503`. The frontend signs the user out only on `401`; on a network failure or `503` it keeps the credential, locks the load button and retries automatically (the interval grows from 5 s up to 60 s). If temporary failures signed the user out too, they would have no way back: the sign-in bar is hidden from the second page onwards.
 
@@ -339,22 +358,27 @@ Vanilla JavaScript, `Chart.js` + `chartjs-plugin-datalabels` for the bar charts,
 
 **English demo (`/demo/`).** An English version for public showcase. The flow is the same as production; the only differences are that any Google account can use it (no whitelist check), it copies `FirelessWar_Demo` instead of the real Template, and the characters have generic names. Because it is open to everyone:
 
-- Its rate limits are stricter than the GMs' (see the table above).
+- The demo's files live in a separate Google account, with its own folder and Apps Script. A visitor is an editor of their own copy, so they can change its contents and its name, and the copy's owner and storage are those of the account the Apps Script runs as; keeping them apart keeps the demo away from real sessions entirely. When the demo's folder, URL or secret is missing, or the same as production's, the demo closes and production is unaffected.
+- Each visitor can only find their own copy. On creation the backend writes a mark computed with the secret into the file's description, and lookups compare it; people who pick the same date and time each get their own session file.
+- Its rate limits are stricter than the GMs', with a limit per account on top (see the table above).
 - `/demo-round` reads demo session files only (a spreadsheet named `FirelessWar_Demo_` plus a date-time), refuses every other spreadsheet, and never falls back to the configured production spreadsheet — otherwise any Google account could use the demo to read other spreadsheets the Service Account can read.
-- A demo visitor is added as an editor of their own copy and is not removed automatically. This is kept on purpose: the owner wants to see who has tried it. Code.gs has a function that clears old demo copies; adding a time-driven trigger makes it run periodically.
+- A visitor's edit access is not removed automatically. This is kept on purpose: the owner wants to see who has tried it (each file's description says who it was made for). `session_files.gs` has a function that clears old demo copies; adding a time-driven trigger makes it run periodically.
 
 #### File Structure
 
 ```
-apps_script/Code.gs        the Apps Script that creates session files (deployment steps at the top of the file)
+apps_script/
+  ├── session_files.gs    the Apps Script that creates session files, a standalone project (deployment steps at the top)
+  └── template_notes.gs   the cell notes bound to the template spreadsheets
 
 fireless-war-web/
   ├── index.html, script.js, style.css    production
   └── demo/                               English demo (the same three files)
 
 router-backend/apps/fireless_war/
-  ├── app.py              builds the Flask app, CORS, rate limiting
-  ├── routes.py           every route and its rate limit
+  ├── app.py              builds the Flask app, CORS, settings check
+  ├── routes.py           every route and its limits
+  ├── rate_limits.py      counts requests and how many run at once
   ├── auth.py             ID Token verification and the whitelist
   ├── config.py           reads the FIRELESS_WAR__ settings; constants
   ├── google_access.py    Sheet / Drive / Apps Script access layer
@@ -383,14 +407,17 @@ The three parts' settings refer to each other — the frontend's address goes in
 
 #### 2. Google Drive: the folder and the templates
 
-1. Create a folder and put the production Template spreadsheet and the demo's `FirelessWar_Demo` spreadsheet in it.
+Production and the demo use two different Google accounts; do this step and the next one once in each.
+
+1. Create a folder and put the template spreadsheet in it: the Template in the production account, `FirelessWar_Demo` in the demo account.
 2. Share **this folder** with the service account email from step 1, with the "Viewer" role. It needs nothing higher, and nothing else has to be shared with it.
-3. Note three IDs (the part after `/folders/` or `/d/` in the URL): the folder, the Template, and `FirelessWar_Demo`.
+3. Open the template spreadsheet → "Extensions" → "Apps Script", paste in the whole of [`apps_script/template_notes.gs`](apps_script/template_notes.gs) and save. Only the notes go here, never the file-creation script from the next step.
+4. Note two IDs (the part after `/folders/` or `/d/` in the URL): the folder and the template spreadsheet.
 
 #### 3. Apps Script: the file-creation script
 
-1. Open the Template spreadsheet → "Extensions" → "Apps Script", and paste in the whole of [`apps_script/Code.gs`](apps_script/Code.gs).
-2. Follow the deployment steps at the top of the file: first set `SECRET` (a long random string from a password generator), `FOLDER_ID`, `TEMPLATE_ID` and `DEMO_TEMPLATE_ID` in Script Properties, then deploy as a web app.
+1. Create a standalone project in [Apps Script](https://script.google.com/home/projects/create) (not from a spreadsheet's "Extensions" menu) and paste in the whole of [`apps_script/session_files.gs`](apps_script/session_files.gs).
+2. Follow the deployment steps at the top of the file: first set `SECRET` (a long random string from a password generator, a different one in each account), `FOLDER_ID`, `TEMPLATE_ID` and `FILENAME_PREFIX` (`FirelessWar_` for production, `FirelessWar_Demo_` for the demo) in Script Properties, then deploy as a web app.
 3. Note the URL the deployment gives you (it ends in `/exec`).
 
 #### 4. Backend: environment variables on router-backend
@@ -402,12 +429,15 @@ For deploying the service itself to Render, see the [`router-backend` README](ht
 | `FIRELESS_WAR__GOOGLE_CLIENT_ID` | Yes | The OAuth Client ID from step 1; must match the one the frontend uses |
 | `FIRELESS_WAR__PERMITTED_USERS` | Yes | The GM whitelist: Google account emails, comma-separated |
 | `FIRELESS_WAR__SERVICE_ACCOUNT_JSON` | Yes | The full JSON contents of the key file from step 1 |
-| `FIRELESS_WAR__DRIVE_FOLDER_ID` | Yes | The folder ID from step 2 |
-| `FIRELESS_WAR__APPS_SCRIPT_URL` | Yes | The `/exec` URL from step 3 |
-| `FIRELESS_WAR__APPS_SCRIPT_SECRET` | Yes | Exactly the same as the `SECRET` script property |
+| `FIRELESS_WAR__DRIVE_FOLDER_ID` | Yes | The production account's folder ID from step 2 |
+| `FIRELESS_WAR__APPS_SCRIPT_URL` | Yes | The production account's `/exec` URL from step 3 |
+| `FIRELESS_WAR__APPS_SCRIPT_SECRET` | Yes | Exactly the same as the production account's `SECRET` script property |
 | `FIRELESS_WAR__ALLOWED_ORIGINS` | Yes | The frontend's origin, the same as entered in step 1 (comma-separated, no path) |
+| `FIRELESS_WAR__DEMO_DRIVE_FOLDER_ID` | For the demo | The demo account's folder ID from step 2 |
+| `FIRELESS_WAR__DEMO_APPS_SCRIPT_URL` | For the demo | The demo account's `/exec` URL from step 3 |
+| `FIRELESS_WAR__DEMO_APPS_SCRIPT_SECRET` | For the demo | Exactly the same as the demo account's `SECRET` script property |
 
-If any required one is missing, every request to this project gets `503`; the other projects in the shared service are unaffected.
+If any required one is missing, every request to this project gets `503`; the other projects in the shared service are unaffected. If one of the demo's three is missing, or the same as production's, only the demo closes.
 
 #### 5. Frontend: fill in the backend address and the Client ID
 
