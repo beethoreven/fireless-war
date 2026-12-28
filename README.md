@@ -11,6 +11,7 @@
 | 後端 API | [`router-backend`](https://github.com/beethoreven/router-backend) 的 `apps/fireless_war/`(好幾個專案共用的後端) | Render(`https://router-backend-3hl2.onrender.com/fireless-war`) |
 | 前端網站 | [`fireless-war-web`](https://github.com/fireless-war/fireless-war-web) | GitHub Pages(從 repo 根目錄) |
 | 建檔腳本 | 本 repo 的 [`apps_script/session_files.gs`](apps_script/session_files.gs) | Google Apps Script(貼進編輯器後部署成 Web App;正式版與 demo 各一份) |
+| 端對端測試 | [`fireless-war-playwright`](https://github.com/beethoreven/fireless-war-playwright) | 不部署;正式頁、demo 頁與後端 API 的測試,只在本機執行 |
 
 ### 使用方式
 
@@ -82,7 +83,7 @@ Flask,跑在 router-backend 這個共用服務裡:整個服務是一支 gunicorn
 - 同時在等 Google 回應的請求最多 6 個,其中 demo 最多 2 個,超過的立刻回 `429`。服務是好幾個專案共用的,不能讓 16 條 thread 都卡在這裡。
 - 計數存在行程記憶體裡(服務只有 1 個 worker,不會各算各的),服務重啟或休眠後醒來會歸零。這是刻意接受的:限流擋的是短時間內灌爆共用額度,不是硬性的累計上限。
 
-**對外呼叫一律有逾時。** Google API 15 秒、Service Account 憑證更新 10 秒、Apps Script 30 秒。服務是好幾個專案共用的,一個卡住的外部呼叫不能一直佔著 thread。
+**對外呼叫一律有逾時。** Google API 15 秒、Service Account 憑證更新 10 秒、Apps Script 30 秒。服務是好幾個專案共用的,一個卡住的外部呼叫不能一直佔著 thread。前端也不會一直等:後端 90 秒沒有回應就說明原因,可以再試。
 
 #### 建立場次檔案:為什麼交給 Apps Script
 
@@ -91,6 +92,7 @@ Service Account 沒有自己的 Drive 儲存額度,不能擁有新建立的檔�
 - 它是獨立的專案,不綁在試算表上。綁定的腳本會跟著試算表一起被複製,場次檔的編輯者就看得到裡面的程式碼;綁在範本上的只有儲存格附註的功能([`template_notes.gs`](apps_script/template_notes.gs))。
 - Web App 必須設成「所有人」都能存取才能讓後端呼叫,所以用一組共用密語自己驗證,沒帶對就拒絕。
 - 密語和檔案、資料夾 ID 不寫在程式碼裡,存在 Apps Script 專案的「指令碼屬性」;沒設定時腳本直接報錯,不會放行。
+- 同一個場次只會有一份檔案。同名的檔案有兩份的話,主持人改的可能是這一份,網站讀的卻是另一份。所以建立之前先查一次,已經有了就用原本那一份;兩個人同時建立同一個場次時,後到的等前一個做完,拿到同一份。Drive 的檔名搜尋要過幾秒才找得到新檔案,這段時間靠後端記得的檔案 ID。
 - Service Account 只需要場次資料夾的「檢視者」權限。金鑰外洩時,最壞是資料夾裡的試算表被讀走,不會被修改或刪除。
 
 #### 登入與授權
@@ -109,7 +111,7 @@ Service Account 沒有自己的 Drive 儲存額度,不能擁有新建立的檔�
 - **SRI**:Chart.js 與 chartjs-plugin-datalabels 的 CDN 檔都釘了版本並附上雜湊;Google 登入的腳本內容會隨時變動,刻意不加。
 - **CSP**:兩個頁面都宣告來源白名單——腳本只能來自本站、兩支釘了版本的 CDN 檔與 Google 登入,連線只能到後端與 Google 登入。
 - **防嵌入**:頁面被別的網站用 iframe 嵌入時,整頁不顯示、程式也不執行。GitHub Pages 不能設回應標頭,所以由頁面自己判斷。
-- **錯誤回應**:統一回 `{"error", "code"}`,不把套件內部的錯誤原文回給前端;demo 的失敗訊息一律是固定文字。請求內容上限 16 KB。
+- **錯誤回應**:統一回 `{"error", "code"}`,不把套件內部的錯誤原文回給前端。主持人看到的說明寫得出是哪一個分頁的哪一格、檔案是不是不見了,或是 Google 暫時連不上;demo 的失敗訊息一律是固定文字。請求內容上限 16 KB。
 - **輸入檢查**:日期時間與試算表 ID 只接受固定格式,不合格的在送到 Google 之前就拒絕。
 
 #### 前端
@@ -159,8 +161,7 @@ router-backend/tests/fireless_war/        測試(Google 一律以假物件取代
 #### 已知限制
 
 - `oniwara_out`/`mike_out`/`kouno_single` 三個轉換開關、以及「城市經濟崩壞」這個最嚴重等級的警示,只用合成資料驗證過邏輯,還沒在真實遊戲中觸發過。
-- `最終結算`(FinalDayResult)這個回合是否要有特殊畫面表現,尚未決定。
-- 剛建立完場次就馬上按讀取,可能還是查不到、再次跳出新建對話框:查詢靠 Drive 的檔名搜尋,新檔案要過幾秒才搜得到。等幾秒重試即可。
+- 建檔腳本超過 30 秒才做完時,網站會先說建立失敗,但檔案可能已經建好了;再按一次讀取就找得到。
 - 重新整理後能不能自動恢復登入,由 Google 決定;被拒絕時要再按一次登入。
 
 ### 上線 SOP
@@ -242,6 +243,7 @@ The project-overview repo for *Dreaming of a damp squib 2 - Fireless War*, wirin
 | Backend API | `apps/fireless_war/` in [`router-backend`](https://github.com/beethoreven/router-backend) (a backend shared by several projects) | Render (`https://router-backend-3hl2.onrender.com/fireless-war`) |
 | Frontend site | [`fireless-war-web`](https://github.com/fireless-war/fireless-war-web) | GitHub Pages (from the repo root) |
 | File-creation script | [`apps_script/session_files.gs`](apps_script/session_files.gs) in this repo | Google Apps Script (pasted into the editor, deployed as a Web App; one each for production and the demo) |
+| End-to-end tests | [`fireless-war-playwright`](https://github.com/beethoreven/fireless-war-playwright) | Not deployed; tests for the production page, the demo page and the backend API, run locally only |
 
 ### Usage
 
@@ -313,7 +315,7 @@ Flask, running inside the shared router-backend service: the whole service is on
 - At most 6 requests wait on Google at the same time, at most 2 of them the demo's; any more get a `429` right away. The service is shared by several projects, so its 16 threads must not all be stuck here.
 - Counters live in process memory (the service runs a single worker, so they are never split) and reset when the service restarts or wakes from sleep. This is accepted on purpose: the limits stop a burst from exhausting the shared quota; they are not a hard cumulative cap.
 
-**Every outside call has a timeout.** Google APIs 15 s, Service Account token refresh 10 s, Apps Script 30 s. The service is shared by several projects, so a stuck outside call must not hold a thread indefinitely.
+**Every outside call has a timeout.** Google APIs 15 s, Service Account token refresh 10 s, Apps Script 30 s. The service is shared by several projects, so a stuck outside call must not hold a thread indefinitely. The frontend doesn't wait forever either: after 90 s without an answer it says so and lets the user try again.
 
 #### Creating Session Files: Why It Is Left to Apps Script
 
@@ -322,6 +324,7 @@ A Service Account has no Drive storage quota of its own and cannot own newly cre
 - It is a standalone project, not bound to a spreadsheet. A bound script is copied along with its spreadsheet, and a session file's editors can read its code; the only thing bound to the templates is the cell-note feature ([`template_notes.gs`](apps_script/template_notes.gs)).
 - The Web App has to be open to "Anyone" for the backend to call it, so it checks a shared secret itself and refuses requests without the right one.
 - The secret and the file and folder IDs are not in the code; they live in the Apps Script project's Script Properties. When one is missing the script fails outright instead of letting the request through.
+- A session only ever has one file. With two files of the same name, the GM could be editing one while the site reads the other. So the backend looks before it creates and returns the file that is already there; when two people create the same session at once, the second waits for the first and gets the same file. Drive's file-name search takes a few seconds to find a new file, so until then the backend uses the file ID it remembers.
 - The Service Account only needs "Viewer" access to the session folder. If its key leaks, the worst case is that the spreadsheets in that folder are read; they cannot be modified or deleted.
 
 #### Sign-in and Authorization
@@ -340,7 +343,7 @@ A Service Account has no Drive storage quota of its own and cannot own newly cre
 - **SRI**: the Chart.js and chartjs-plugin-datalabels CDN files are pinned to a version and carry a hash; Google's sign-in script changes at any time, so it deliberately has none.
 - **CSP**: both pages declare a source whitelist — scripts only from this site, the two pinned CDN files and Google sign-in; connections only to the backend and Google sign-in.
 - **Framing**: when another site embeds the page in an iframe, the page shows nothing and its code does not run. GitHub Pages cannot set response headers, so the page checks this itself.
-- **Error responses**: always `{"error", "code"}`, never the raw text of a library's internal error; the demo's failure messages are always fixed text. Request bodies are capped at 16 KB.
+- **Error responses**: always `{"error", "code"}`, never the raw text of a library's internal error. What a GM sees names the tab and cell, says the file is gone, or says Google can't be reached for now; the demo's failure messages are always fixed text. Request bodies are capped at 16 KB.
 - **Input checks**: the date-time and the spreadsheet ID are accepted only in a fixed format; anything else is refused before it reaches Google.
 
 #### Frontend
@@ -390,8 +393,7 @@ router-backend/tests/fireless_war/        tests (Google is always replaced by fa
 #### Known Limitations
 
 - The three switches `oniwara_out`/`mike_out`/`kouno_single` and the most severe "city economy collapse" warning have only been checked against synthetic data; none has been triggered in a real game yet.
-- Whether the `Final Settlement` (FinalDayResult) round should have a special presentation is undecided.
-- Pressing load right after creating a session may still find nothing and show the create dialog again: lookup relies on Drive's file-name search, and a new file takes a few seconds to appear there. Wait a few seconds and retry.
+- When the file-creation script needs more than 30 s, the site reports a failure although the file may exist by then; pressing load again finds it.
 - Whether sign-in is restored automatically after a refresh is up to Google; when it declines, the user has to press sign-in again.
 
 ### Setup Guide

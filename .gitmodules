@@ -4,3 +4,6 @@
 [submodule "router-backend"]
 	path = router-backend
 	url = https://github.com/beethoreven/router-backend.git
+[submodule "fireless-war-playwright"]
+	path = fireless-war-playwright
+	url = https://github.com/beethoreven/fireless-war-playwright.git
